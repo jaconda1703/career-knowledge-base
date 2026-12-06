@@ -1,0 +1,127 @@
+%% RDMP — Data Architecture (AS-IS)
+%% PostgreSQL: 18 databases on one instance. No cross-database FK or JOIN.
+%% Files are stored in document_file.content BYTEA; object storage is absent.
+flowchart TB
+  classDef db fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef table fill:#f0fdf4,stroke:#86efac,color:#14532d
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef cache fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef analytics fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef note fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+  subgraph PG["PostgreSQL 16 — один инстанс, 18 баз"]
+    subgraph IDENTITY["Identity"]
+      DB_AUTH[("rdmp_auth")]:::db
+      DB_AUTH_T["organization, app_user, user_role<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph TENANCY["Tenancy / venues"]
+      DB_REST[("rdmp_restaurant")]:::db
+      DB_REST_T["legal_entity, restaurant, restaurant_branch,<br/>restaurant_settings<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph CATALOG["Catalog"]
+      DB_PROD[("rdmp_product")]:::db
+      DB_PROD_T["product_category, product, product_barcode,<br/>product_marking, product_external_mapping<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph PROCUREMENT["Procurement"]
+      DB_SUP[("rdmp_supplier")]:::db
+      DB_SUP_T["supplier, supplier_contact, supplier_contract,<br/>supplier_restaurant, supplier_price<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph DOCUMENTS["Document lifecycle"]
+      DB_DOC[("rdmp_document")]:::db
+      DB_DOC_T["document, document_item, document_marking,<br/>document_status_history, document_version<br/>document_file.content BYTEA<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph INTAKE["Intake"]
+      DB_PARSER[("rdmp_parser")]:::db
+      DB_PARSER_T["parse_attempt<br/>+ outbox_event, processed_event"]:::table
+      DB_EDO[("rdmp_edo")]:::db
+      DB_EDO_T["edo_inbox<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph MATCHING["Matching"]
+      DB_MATCH[("rdmp_matching")]:::db
+      DB_MATCH_T["match_run, match_decision<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph INVENTORY["Inventory"]
+      DB_INV[("rdmp_inventory")]:::db
+      DB_INV_T["stock_balance, stock_operation,<br/>stock_operation_item<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph REGULATORY["Compliance"]
+      DB_CHZ[("rdmp_chz")]:::db
+      DB_CHZ_T["chz_operation<br/>+ outbox_event, processed_event"]:::table
+      DB_EG[("rdmp_egais")]:::db
+      DB_EG_T["egais_request<br/>+ outbox_event, processed_event"]:::table
+      DB_MER[("rdmp_mercury")]:::db
+      DB_MER_T["mercury_vsd<br/>+ outbox_event, processed_event"]:::table
+      DB_ETRN[("rdmp_etrn")]:::db
+      DB_ETRN_T["etrn<br/>+ outbox_event, processed_event"]:::table
+      DB_CRY[("rdmp_crypto")]:::db
+      DB_CRY_T["signature_record<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph CAPS["Capabilities"]
+      DB_NOTIF[("rdmp_notification")]:::db
+      DB_NOTIF_T["notification<br/>+ outbox_event, processed_event"]:::table
+      DB_AUD[("rdmp_audit")]:::db
+      DB_AUD_T["audit_entry<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph INTEGRATION["Accounting integration"]
+      DB_INTG[("rdmp_integration")]:::db
+      DB_INTG_T["integration_job, sales_import, sales_import_line<br/>+ outbox_event, processed_event"]:::table
+    end
+    subgraph ANALYTICS_DB["Analytics staging"]
+      DB_AN[("rdmp_analytics")]:::db
+      DB_AN_T["analytics_inbox (event_id UNIQUE, status,<br/>lease: locked_until / locked_by, attempts)<br/>+ outbox_event, processed_event"]:::table
+    end
+  end
+
+  DB_AUTH --- DB_AUTH_T
+  DB_REST --- DB_REST_T
+  DB_PROD --- DB_PROD_T
+  DB_SUP --- DB_SUP_T
+  DB_DOC --- DB_DOC_T
+  DB_PARSER --- DB_PARSER_T
+  DB_EDO --- DB_EDO_T
+  DB_MATCH --- DB_MATCH_T
+  DB_INV --- DB_INV_T
+  DB_CHZ --- DB_CHZ_T
+  DB_EG --- DB_EG_T
+  DB_MER --- DB_MER_T
+  DB_ETRN --- DB_ETRN_T
+  DB_CRY --- DB_CRY_T
+  DB_NOTIF --- DB_NOTIF_T
+  DB_AUD --- DB_AUD_T
+  DB_INTG --- DB_INTG_T
+  DB_AN --- DB_AN_T
+
+  K[("Kafka<br/>3 партиции на topic")]:::kafka
+  DB_AN -->|"analytics_inbox → batch INSERT<br/>insert_deduplication_token"| CH[("ClickHouse rdmp.analytics_event<br/>ReplacingMergeTree(version)<br/>PARTITION BY toYYYYMM(event_time)<br/>ORDER BY event_id, TTL 36 месяцев")]:::analytics
+
+  REDIS[("Redis 7")]:::cache
+  REDIS --- R1["rdmp:auth:refresh:sha256 (TTL, auth-service)"]:::note
+  REDIS --- R2["кэш каталога / точек / поставщиков<br/>TTL 30 / 10 / 5 минут"]:::note
+  REDIS --- R3["rate limiter api-gateway<br/>/api/v1/auth/**"]:::note
+
+  NOFK["Межбазовых FK и JOIN нет.<br/>organization_id — логический ключ тенанта,<br/>передаётся в событиях и /internal/** вызовах."]:::error
+
+  subgraph LEGEND["Легенда"]
+    L1["PostgreSQL database"]:::db
+    L2["Таблицы"]:::table
+    L3["Kafka"]:::kafka
+    L4["ClickHouse / Redis"]:::analytics
+    L5["Ограничение / риск"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5
+  end
+
+  style PG fill:#f0fdf4,stroke:#86efac,color:#14532d
+  style IDENTITY fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style TENANCY fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style CATALOG fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style PROCUREMENT fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style DOCUMENTS fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style INTAKE fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style MATCHING fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style INVENTORY fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style REGULATORY fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style CAPS fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style INTEGRATION fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style ANALYTICS_DB fill:#ffffff,stroke:#bbf7d0,color:#14532d
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

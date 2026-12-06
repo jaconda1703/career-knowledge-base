@@ -1,0 +1,90 @@
+%% RDMP — Integration Architecture (AS-IS)
+%% Every external call is directed to mock-provider-service. Real providers are TO-BE only.
+flowchart LR
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef mock fill:#faf5ff,stroke:#a855f7,stroke-dasharray:5 5,color:#581c87
+  classDef external fill:#f3e8ff,stroke:#9333ea,color:#581c87
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+
+  subgraph ASIS["AS-IS: интеграционные адаптеры"]
+    EDO["edo-connection-service<br/>@Scheduled 30 s + POST /sync<br/>CircuitBreaker edoProvider"]:::service
+    PARSER["parser-ocr-service<br/>OcrAdapter, timeout 30 s"]:::service
+    CRY["crypto-service<br/>CryptoProviderClient, timeout 10 s<br/>без circuit breaker"]:::service
+    CHZ["chz-service<br/>ChzClient<br/>сеть вне транзакции"]:::service
+    EG["egais-service<br/>EgaisClient"]:::service
+    MER["mercuriy-service<br/>@Scheduled 60 s + POST /sync"]:::service
+    ETRN["etrn-service<br/>EtrnProviderClient"]:::service
+    INTG["integration-service<br/>PosClient, timeout 8 s<br/>CircuitBreaker posExport"]:::service
+    DOC["document-service"]:::service
+    K[("Kafka")]:::kafka
+  end
+
+  MOCK["mock-provider-service :8100"]:::mock
+
+  subgraph MOCKAPI["Эндпоинты mock-provider"]
+    M_EDO["/edo/v1/documents<br/>list / get / content / accept / reject"]:::mock
+    M_OCR["/ocr/v1/recognize<br/>возвращает пустой текст"]:::mock
+    M_CRY["/crypto/v1/sign<br/>/crypto/v1/verify"]:::mock
+    M_CHZ["/chz/v1/operations"]:::mock
+    M_EG["/egais/v1/requests"]:::mock
+    M_MER["/mercury/v1/vsd"]:::mock
+    M_ETRN["/etrn/v1/documents"]:::mock
+    M_POS["/pos/v1/receipts"]:::mock
+    M_AUTH["/oauth/token<br/>не используется AS-IS"]:::error
+    M_FAULT["/mock/fault<br/>fault injection"]:::error
+  end
+
+  EDO -->|"poll / sync"| M_EDO
+  PARSER -->|"OCR fallback"| M_OCR
+  CRY -->|"sign / verify"| M_CRY
+  CHZ --> M_CHZ
+  EG --> M_EG
+  MER --> M_MER
+  ETRN --> M_ETRN
+  INTG -->|"export receipt"| M_POS
+
+  EDO -->|"POST /internal/documents<br/>дедупликация source + externalId"| DOC
+  CHZ --> K
+  EG --> K
+  ETRN -->|"POST /internal/crypto/sign"| CRY
+  K --> CHZ
+  K --> EG
+
+  subgraph TOBE["TO-BE: реальные провайдеры (не подключены)"]
+    R_EDO["ЭДО-оператор"]:::external
+    R_OCR["OCR: Tesseract / ABBYY / cloud"]:::external
+    R_CSP["CryptoPro / JaCarta"]:::external
+    R_CHZ["Честный ЗНАК"]:::external
+    R_EG["ЕГАИС / УТМ"]:::external
+    R_MER["Меркурий"]:::external
+    R_ETRN["Оператор ЭТрН"]:::external
+    R_POS["iiko / r_keeper / 1С"]:::external
+  end
+
+  M_EDO -. "TO-BE" .-> R_EDO
+  M_OCR -. "TO-BE" .-> R_OCR
+  M_CRY -. "TO-BE" .-> R_CSP
+  M_CHZ -. "TO-BE" .-> R_CHZ
+  M_EG -. "TO-BE" .-> R_EG
+  M_MER -. "TO-BE" .-> R_MER
+  M_ETRN -. "TO-BE" .-> R_ETRN
+  M_POS -. "TO-BE" .-> R_POS
+
+  GAP["Пробелы AS-IS:<br/>нет Idempotency-Key во внешних вызовах,<br/>нет reconciliation для UNKNOWN-результата,<br/>таймаут не отличается от неудачи."]:::error
+
+  subgraph LEGEND["Легенда"]
+    L1["Сервис-адаптер"]:::service
+    L2["Mock-провайдер"]:::mock
+    L3["Реальная внешняя система (TO-BE)"]:::external
+    L4["Kafka"]:::kafka
+    L5["Инфраструктура"]:::infra
+    L6["Пробел / риск"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5 ~~~ L6
+  end
+
+  style ASIS fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style MOCKAPI fill:#faf5ff,stroke:#d8b4fe,color:#581c87
+  style TOBE fill:#faf5ff,stroke:#d8b4fe,color:#581c87
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

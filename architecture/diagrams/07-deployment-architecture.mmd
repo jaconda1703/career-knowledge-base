@@ -1,0 +1,111 @@
+%% RDMP — Deployment Architecture (AS-IS)
+%% Single Docker Compose project on one host. No Kubernetes, no object storage, no tracing backend.
+flowchart TB
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef edge fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef mock fill:#faf5ff,stroke:#a855f7,stroke-dasharray:5 5,color:#581c87
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef volume fill:#ecfdf5,stroke:#34d399,color:#065f46
+
+  HOST["Хост Docker Engine<br/>Compose project: rdmp"]:::infra
+
+  subgraph COMPOSE["docker compose"]
+    subgraph EDGE["Edge"]
+      NG["nginx :8080"]:::infra
+      GW["api-gateway :8081"]:::edge
+    end
+
+    subgraph APPS["18 бизнес-сервисов (из 20 runtime)"]
+      A1["auth :8082"]:::service
+      A2["restaurant :8083"]:::service
+      A3["supplier :8084"]:::service
+      A4["product :8085"]:::service
+      A5["document :8086"]:::service
+      A6["parser-ocr :8087"]:::service
+      A7["matching :8088"]:::service
+      A8["inventory :8089"]:::service
+      A9["edo-connection :8090"]:::service
+      A10["notification :8091"]:::service
+      A11["audit :8092"]:::service
+      A12["integration :8093"]:::service
+      A13["chz :8094"]:::service
+      A14["egais :8095"]:::service
+      A15["mercuriy :8096"]:::service
+      A16["crypto :8097"]:::service
+      A17["etrn :8098"]:::service
+      A18["analytics :8099"]:::service
+    end
+
+    MOCK["mock-provider :8100<br/>тестовый двойник"]:::mock
+
+    subgraph INFRA["Infrastructure containers"]
+      PG[("postgres:16-alpine<br/>:5432")]:::storage
+      REDIS[("redis:7-alpine<br/>:6379")]:::storage
+      KAFKA[("apache/kafka:3.8.1 KRaft<br/>:9092")]:::kafka
+      KINIT["kafka-init<br/>create-topics.sh<br/>exit 0"]:::infra
+      CH[("clickhouse-server:24.8<br/>:8123 / :9000")]:::storage
+      PROM["prometheus:v2.54.1<br/>:9090"]:::infra
+      GRAF["grafana:11.2.0<br/>:3000"]:::infra
+    end
+
+    subgraph VOLUMES["Named volumes"]
+      V1[("postgres-data")]:::volume
+      V2[("redis-data")]:::volume
+      V3[("kafka-data")]:::volume
+      V4[("clickhouse-data")]:::volume
+      V5[("prometheus-data")]:::volume
+      V6[("grafana-data")]:::volume
+    end
+  end
+
+  BUILD["infra/Dockerfile<br/>ARG SERVICE<br/>mvn -pl services/SERVICE -am package"]:::infra
+
+  HOST --> COMPOSE
+  NG --> GW
+  GW -->|"18 маршрутов /api/v1/**"| APPS
+
+  APPS --> PG
+  APPS --> KAFKA
+  GW --> REDIS
+  A1 --> REDIS
+  A2 --> REDIS
+  A3 --> REDIS
+  A4 --> REDIS
+  A18 --> CH
+  A6 & A9 & A12 & A13 & A14 & A15 & A16 & A17 -. "внешние API" .-> MOCK
+
+  KAFKA --> KINIT
+  PROM -. "scrape 20 сервисов" .-> COMPOSE
+  GRAF --> PROM
+
+  PG --- V1
+  REDIS --- V2
+  KAFKA --- V3
+  CH --- V4
+  PROM --- V5
+  GRAF --- V6
+
+  BUILD -. "образы сервисов" .-> COMPOSE
+
+  ABSENT["Отсутствует в AS-IS:<br/>Kubernetes, S3/MinIO, Loki, OpenTelemetry,<br/>отдельный scheduler, service mesh"]:::error
+
+  subgraph LEGEND["Легенда"]
+    L1["Runtime-сервис"]:::service
+    L2["Edge"]:::edge
+    L3["Kafka"]:::kafka
+    L4["PostgreSQL / ClickHouse"]:::storage
+    L5["Mock"]:::mock
+    L6["Инфраструктура"]:::infra
+    L7["Ограничение"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5 ~~~ L6 ~~~ L7
+  end
+
+  style COMPOSE fill:#f8fafc,stroke:#cbd5e1,color:#111827
+  style EDGE fill:#f0f9ff,stroke:#bae6fd,color:#0c4a6e
+  style APPS fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style INFRA fill:#f9fafb,stroke:#d1d5db,color:#111827
+  style VOLUMES fill:#f0fdf4,stroke:#bbf7d0,color:#14532d
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

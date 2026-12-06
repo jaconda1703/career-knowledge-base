@@ -1,0 +1,163 @@
+%% RDMP — Kafka Event Flow (AS-IS)
+%% Topic catalog: infra/kafka/create-topics.sh; producers/consumers: @KafkaListener и OutboxWriter.
+flowchart LR
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef topic fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef dormant fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3,color:#374151
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+
+  subgraph PRODUCERS["Producers (через Transactional Outbox)"]
+    DOC["document-service"]:::service
+    PARSER["parser-ocr-service"]:::service
+    MATCH["matching-service"]:::service
+    INV["inventory-service"]:::service
+    INTG["integration-service"]:::service
+    CHZ["chz-service"]:::service
+    EG["egais-service"]:::service
+    MER["mercuriy-service"]:::service
+    ETRN["etrn-service"]:::service
+  end
+
+  subgraph T_INTAKE["Приём и разбор"]
+    T_RECEIVED["document.received"]:::topic
+    T_PARSED["document.parsed"]:::topic
+    T_FAILED["document.failed"]:::topic
+  end
+
+  subgraph T_MATCH["Сопоставление"]
+    T_MREQ["document.matching.requested"]:::topic
+    T_MSTART["document.matching.started"]:::topic
+    T_MDONE["document.matching.completed"]:::topic
+  end
+
+  subgraph T_DECISION["Решение по документу"]
+    T_APPROVED["document.approved"]:::topic
+    T_REJECTED["document.rejected"]:::topic
+    T_NOTIF["notification.requested"]:::topic
+  end
+
+  subgraph T_INV["Склад"]
+    T_STOCK["inventory.stock-movement.posted"]:::topic
+    T_STOCK_FAIL["inventory.stock-movement.failed"]:::dormant
+    T_STOCK_OVER["inventory.stock-movement.overdue"]:::dormant
+  end
+
+  subgraph T_INTG["Учётная система"]
+    T_INTG_OK["integration.completed"]:::topic
+    T_INTG_FAIL["integration.failed"]:::dormant
+    T_SALES["integration.sales.imported"]:::topic
+  end
+
+  subgraph T_REG["Регуляторный контур"]
+    T_CHZ_REQ["chz.operation.requested"]:::topic
+    T_CHZ_DONE["chz.operation.completed"]:::dormant
+    T_EG_REQ["egais.operation.requested"]:::topic
+    T_EG_DONE["egais.operation.completed"]:::dormant
+    T_MER_IN["mercury.vsd.received"]:::topic
+    T_MER_DONE["mercury.vsd.processed"]:::dormant
+    T_ETRN_NEW["etrn.created"]:::dormant
+    T_ETRN_SIGN["etrn.signed"]:::dormant
+  end
+
+  subgraph T_PLATFORM["Платформенные"]
+    T_AUDIT["audit.event"]:::topic
+    T_ANALYTICS["analytics.event"]:::dormant
+  end
+
+  subgraph CONSUMERS["Consumers (groupId = имя сервиса)"]
+    C_DOC["document-service"]:::service
+    C_PARSER["parser-ocr-service"]:::service
+    C_MATCH["matching-service"]:::service
+    C_INV["inventory-service"]:::service
+    C_INTG["integration-service"]:::service
+    C_CHZ["chz-service"]:::service
+    C_EG["egais-service"]:::service
+    C_ETRN["etrn-service"]:::service
+    C_NOTIF["notification-service"]:::service
+    C_AUD["audit-service"]:::service
+    C_AN["analytics-service"]:::service
+  end
+
+  subgraph ERRORS["Обработка ошибок"]
+    E1["Исключение в listener"]:::error
+    E2["3 retry: 1s / 4s / 16s"]:::error
+    E3["topic.DLT<br/>commitRecovered = true"]:::error
+    E1 --> E2 --> E3
+  end
+
+  DOC --> T_RECEIVED
+  T_RECEIVED --> C_PARSER
+  PARSER --> T_PARSED
+  T_PARSED --> C_DOC
+  PARSER --> T_FAILED
+  T_FAILED --> C_DOC
+  T_FAILED --> C_AN
+
+  DOC --> T_MREQ
+  T_MREQ --> C_MATCH
+  MATCH --> T_MSTART
+  T_MSTART --> C_DOC
+  MATCH --> T_MDONE
+  T_MDONE --> C_DOC
+
+  DOC --> T_APPROVED
+  T_APPROVED --> C_INV
+  T_APPROVED --> C_INTG
+  T_APPROVED --> C_CHZ
+  T_APPROVED --> C_EG
+  T_APPROVED --> C_ETRN
+  T_APPROVED --> C_AN
+  DOC --> T_REJECTED
+  T_REJECTED --> C_AN
+  DOC --> T_NOTIF
+  T_NOTIF --> C_NOTIF
+
+  INV --> T_STOCK
+  T_STOCK --> C_AN
+  T_STOCK_FAIL --> C_AN
+  T_STOCK_OVER --> C_AN
+
+  INTG --> T_INTG_OK
+  T_INTG_OK --> C_DOC
+  INTG --> T_INTG_FAIL
+  INTG --> T_SALES
+  T_SALES --> C_AN
+
+  CHZ --> T_CHZ_REQ
+  T_CHZ_REQ --> C_CHZ
+  CHZ --> T_CHZ_DONE
+  EG --> T_EG_REQ
+  T_EG_REQ --> C_EG
+  EG --> T_EG_DONE
+  MER --> T_MER_IN
+  T_MER_IN --> C_AN
+  MER --> T_MER_DONE
+  ETRN --> T_ETRN_NEW
+  ETRN --> T_ETRN_SIGN
+
+  DOC --> T_AUDIT
+  T_AUDIT --> C_AUD
+
+  subgraph LEGEND["Легенда"]
+    L1["Runtime-сервис"]:::service
+    L2["Активный topic"]:::topic
+    L3["Topic без producer/consumer<br/>в текущем коде"]:::dormant
+    L4["Ошибка / DLT"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4
+  end
+
+  note1["AS-IS: analytics.event объявлен,<br/>но не используется. Analytics читает<br/>канонические бизнес-события."]:::infra
+  T_ANALYTICS -. "не используется" .-> note1
+
+  style PRODUCERS fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style CONSUMERS fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style T_INTAKE fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_MATCH fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_DECISION fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_INV fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_INTG fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_REG fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style T_PLATFORM fill:#fff7ed,stroke:#fdba74,color:#7c2d12
+  style ERRORS fill:#fef2f2,stroke:#fca5a5,color:#7f1d1d
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

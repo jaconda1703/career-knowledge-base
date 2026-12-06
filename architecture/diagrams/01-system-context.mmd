@@ -1,0 +1,82 @@
+%% RDMP — System Context (AS-IS)
+%% Source of truth: C:\Users\Jaconda\IdeaProjects\docsinbox-user-service\rdmp
+%% All external provider calls in AS-IS go to mock-provider-service.
+flowchart LR
+  classDef actor fill:#ffffff,stroke:#374151,color:#111827
+  classDef edge fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef external fill:#f3e8ff,stroke:#9333ea,color:#581c87
+  classDef mock fill:#faf5ff,stroke:#a855f7,stroke-dasharray:5 5,color:#581c87
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+  USER["Пользователь ресторана<br/>браузер / Swagger UI"]:::actor
+  SUPPLIER["Поставщик<br/>передаёт УПД через ЭДО"]:::actor
+  OPS["Оператор / поддержка"]:::actor
+
+  subgraph RDMP["RDMP — учебная платформа (AS-IS, 20 runtime-сервисов)"]
+    NG["nginx<br/>:8080"]:::infra
+    GW["api-gateway<br/>:8081"]:::edge
+    SVC["Core / Compliance / Capabilities / Data<br/>подробно — 02-container-architecture"]:::service
+    K[("Kafka 3.8.1<br/>25 топиков + .DLT")]:::kafka
+    PG[("PostgreSQL 16<br/>18 БД")]:::storage
+    REDIS[("Redis 7<br/>сессии, кэш, rate limit")]:::storage
+    CH[("ClickHouse 24.8<br/>rdmp.analytics_event")]:::storage
+  end
+
+  MOCK["mock-provider-service :8100<br/>эмулятор ЭДО, ЧЗ, ЕГАИС, Меркурия,<br/>ЭТрН, POS, OCR, crypto, OAuth"]:::mock
+
+  EDO["Оператор ЭДО"]:::external
+  CHZ["Честный ЗНАК"]:::external
+  EGAIS["ЕГАИС / УТМ"]:::external
+  MERCURY["Меркурий"]:::external
+  ETRN["Оператор ЭТрН"]:::external
+  POS["iiko / r_keeper / 1С"]:::external
+  OCR["OCR-движок"]:::external
+  CSP["CryptoPro / JaCarta"]:::external
+
+  USER --> NG
+  OPS --> NG
+  NG --> GW --> SVC
+  SUPPLIER -. "документ попадает в ЭДО" .-> EDO
+
+  SVC --> K
+  SVC --> PG
+  SVC --> REDIS
+  SVC --> CH
+
+  SVC -. "AS-IS: HTTP во все внешние API" .-> MOCK
+
+  MOCK -. "эмулирует" .-> EDO
+  MOCK -. "эмулирует" .-> CHZ
+  MOCK -. "эмулирует" .-> EGAIS
+  MOCK -. "эмулирует" .-> MERCURY
+  MOCK -. "эмулирует" .-> ETRN
+  MOCK -. "эмулирует" .-> POS
+  MOCK -. "эмулирует" .-> OCR
+  MOCK -. "эмулирует" .-> CSP
+
+  EDO -. "TO-BE: реальный провайдер" .-> SVC
+  CHZ -. "TO-BE" .-> SVC
+  EGAIS -. "TO-BE" .-> SVC
+  MERCURY -. "TO-BE" .-> SVC
+  ETRN -. "TO-BE" .-> SVC
+  POS -. "TO-BE" .-> SVC
+  OCR -. "TO-BE" .-> SVC
+  CSP -. "TO-BE" .-> SVC
+
+  subgraph LEGEND["Легенда"]
+    L1["Внутренний runtime-сервис"]:::service
+    L2["Kafka / сообщения"]:::kafka
+    L3["БД / хранилище"]:::storage
+    L4["Внешняя система (TO-BE)"]:::external
+    L5["Mock-провайдер (AS-IS)"]:::mock
+    L6["Инфраструктура"]:::infra
+    L7["Ошибка / DLT"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5 ~~~ L6 ~~~ L7
+  end
+
+  style RDMP fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

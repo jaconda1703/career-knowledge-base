@@ -1,0 +1,73 @@
+%% RDMP — Service Components (AS-IS)
+%% The same layering is repeated in every business service; only domain rules differ.
+flowchart LR
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef lib fill:#eff6ff,stroke:#60a5fa,stroke-dasharray:4 3,color:#1e3a8a
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef external fill:#f3e8ff,stroke:#9333ea,color:#581c87
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+  subgraph INBOUND["Входящие адаптеры"]
+    REST["REST-контроллер<br/>/api/v1/**"]:::service
+    INTERNAL["Internal-контроллер<br/>/internal/**"]:::service
+    LISTENER["Kafka Listener<br/>@KafkaListener"]:::kafka
+  end
+
+  subgraph SECURITY["Безопасность (rdmp-common)"]
+    JWT["JwtTenantFilter<br/>JWT → TenantContext"]:::lib
+    TOKEN["InternalTokenFilter<br/>X-Internal-Token"]:::lib
+  end
+
+  subgraph DOMAIN["Домен сервиса"]
+    SVC["Service-слой<br/>бизнес-правила, @Transactional"]:::service
+    REPO["Spring Data JPA<br/>Repository"]:::service
+    MAP["Entity / domain"]:::service
+  end
+
+  subgraph TX["Граница транзакции сервиса"]
+    OUTBOX["OutboxWriter"]:::lib
+    PROCESSED["ProcessedEventStore<br/>UNIQUE (event_id, consumer)"]:::lib
+    TABLES[("Доменные таблицы<br/>+ outbox_event<br/>+ processed_event")]:::storage
+  end
+
+  PUB["OutboxPublisher<br/>@Scheduled 500 ms<br/>FOR UPDATE SKIP LOCKED"]:::lib
+  K[("Kafka<br/>topic + .DLT")]:::kafka
+  CLIENT["WebClient-клиент<br/>InternalServiceClient / provider adapter"]:::service
+  EXT["Другой сервис / внешний API"]:::external
+  METRICS["Micrometer<br/>/actuator/prometheus"]:::infra
+
+  REST --> JWT --> SVC
+  INTERNAL --> TOKEN --> SVC
+  LISTENER --> PROCESSED
+  LISTENER --> SVC
+
+  SVC --> MAP
+  SVC --> REPO --> TABLES
+  SVC --> OUTBOX --> TABLES
+  SVC --> PROCESSED --> TABLES
+  SVC -. "HTTP-вызов" .-> CLIENT --> EXT
+
+  TABLES --> PUB --> K
+  K --> LISTENER
+
+  SVC --> METRICS
+  PUB --> METRICS
+
+  subgraph LEGEND["Легенда"]
+    L1["Компонент сервиса"]:::service
+    L2["Shared library"]:::lib
+    L3["Kafka"]:::kafka
+    L4["PostgreSQL"]:::storage
+    L5["Внешний вызов"]:::external
+    L6["Инфраструктура"]:::infra
+    L7["Ошибка / DLT"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5 ~~~ L6 ~~~ L7
+  end
+
+  style INBOUND fill:#f0f9ff,stroke:#bae6fd,color:#0c4a6e
+  style SECURITY fill:#f8fafc,stroke:#cbd5e1,color:#111827
+  style DOMAIN fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style TX fill:#f0fdf4,stroke:#bbf7d0,color:#14532d
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827

@@ -1,0 +1,49 @@
+%% RDMP — Document Lifecycle (AS-IS, 10 состояний)
+%% Реализация: services/document-service/.../domain/DocumentStatus.java
+%% Отличия от целевых 5 состояний: DRAFT, APPROVED, POSTED, REJECTED, ARCHIVED.
+stateDiagram-v2
+  direction LR
+  classDef active fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef waiting fill:#fef9c3,stroke:#ca8a04,color:#713f12
+  classDef terminal fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+  [*] --> RECEIVED : POST /api/v1/documents<br/>или /documents/incoming
+  RECEIVED --> PARSING : регистрация файла,<br/>outbox document.received
+  RECEIVED --> FAILED : ошибка регистрации
+
+  PARSING --> PARSED : document.parsed
+  PARSING --> FAILED : document.failed
+
+  PARSED --> MATCHING : document.matching.started
+  PARSED --> FAILED : ошибка matching
+
+  MATCHING --> MATCHED : все строки AUTO
+  MATCHING --> WAITING_FOR_APPROVAL : есть SUGGESTION / NOT_FOUND
+  MATCHING --> FAILED : ошибка matching
+
+  WAITING_FOR_APPROVAL --> MATCHED : ручное сопоставление<br/>всех строк
+  WAITING_FOR_APPROVAL --> APPROVED : POST /approve
+  WAITING_FOR_APPROVAL --> REJECTED : POST /reject
+
+  MATCHED --> APPROVED : POST /approve
+  MATCHED --> REJECTED : POST /reject
+
+  APPROVED --> EXPORTED : integration.completed
+  FAILED --> PARSING : POST /retry
+  REJECTED --> [*]
+  EXPORTED --> [*]
+
+  class RECEIVED,PARSING,PARSED,MATCHING,APPROVED active
+  class WAITING_FOR_APPROVAL,MATCHED waiting
+  class REJECTED,EXPORTED terminal
+  class FAILED error
+
+  note right of FAILED
+    Легенда: синий — рабочие состояния,
+    жёлтый — ожидание человека,
+    зелёный — терминальные,
+    красный — FAILED.
+    document.approved — веерный триггер,
+    а не переход состояния.
+  end note

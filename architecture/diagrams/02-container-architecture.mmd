@@ -1,0 +1,132 @@
+%% RDMP — Container Architecture (AS-IS)
+%% 20 runtime services + 2 shared libraries + infrastructure.
+%% A Maven module is not the same as a runtime service: libs/* are jars, not containers.
+flowchart TB
+  classDef edge fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+  classDef service fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef lib fill:#eff6ff,stroke:#60a5fa,stroke-dasharray:4 3,color:#1e3a8a
+  classDef kafka fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+  classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d
+  classDef external fill:#f3e8ff,stroke:#9333ea,color:#581c87
+  classDef mock fill:#faf5ff,stroke:#a855f7,stroke-dasharray:5 5,color:#581c87
+  classDef infra fill:#f3f4f6,stroke:#6b7280,color:#111827
+  classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+  CLIENT["Клиент / Swagger UI"]:::infra
+  NG["nginx :8080<br/>reverse proxy, X-Correlation-Id"]:::infra
+
+  subgraph EDGE["Edge"]
+    GW["api-gateway :8081<br/>Spring Cloud Gateway, JWT, Redis rate limit,<br/>Resilience4j CB: document / inventory / analytics"]:::edge
+  end
+
+  subgraph CORE["Core"]
+    AUTH["auth-service :8082<br/>организации, пользователи, JWT"]:::service
+    REST["restaurant-service :8083<br/>юрлица, точки, настройки"]:::service
+    SUP["supplier-service :8084<br/>поставщики, договоры, цены"]:::service
+    PROD["product-service :8085<br/>товары, штрихкоды, маппинги"]:::service
+    DOC["document-service :8086<br/>агрегат документа, файлы, статусы"]:::service
+    PARSER["parser-ocr-service :8087<br/>XML/PDF/OCR, parse_attempt"]:::service
+    MATCH["matching-service :8088<br/>скоринг и решения"]:::service
+    INV["inventory-service :8089<br/>остатки, приход, списание"]:::service
+    EDO["edo-connection-service :8090<br/>polling ЭДО, edo_inbox"]:::service
+  end
+
+  subgraph COMPLIANCE["Compliance"]
+    CHZ["chz-service :8094<br/>операции ЧЗ"]:::service
+    EG["egais-service :8095<br/>запросы ЕГАИС"]:::service
+    MER["mercuriy-service :8096<br/>ВСД Меркурий"]:::service
+    CRY["crypto-service :8097<br/>подпись / проверка"]:::service
+    ETRN["etrn-service :8098<br/>ЭТрН, подпись через crypto"]:::service
+  end
+
+  subgraph CAPABILITIES["Capabilities"]
+    NOTIF["notification-service :8091<br/>рендер и запись уведомлений"]:::service
+    AUD["audit-service :8092<br/>append-only аудит"]:::service
+  end
+
+  subgraph DATA["Data"]
+    INTG["integration-service :8093<br/>POS-экспорт, импорт продаж"]:::service
+    AN["analytics-service :8099<br/>inbox, batch worker, отчёты"]:::service
+  end
+
+  MOCK["mock-provider-service :8100<br/>тестовый двойник, не продуктовый сервис"]:::mock
+
+  subgraph INFRA["Infrastructure"]
+    PG[("PostgreSQL 16<br/>18 БД: по одной на бизнес-сервис")]:::storage
+    K[("Kafka 3.8.1 (KRaft)<br/>3 партиции, retention 7d / DLT 14d")]:::kafka
+    REDIS[("Redis 7<br/>refresh tokens, кэш, rate limit")]:::storage
+    CH[("ClickHouse 24.8<br/>rdmp.analytics_event")]:::storage
+    PROM["Prometheus :9090"]:::infra
+    GRAF["Grafana :3000"]:::infra
+  end
+
+  subgraph LIBS["Shared libraries (jars, не runtime)"]
+    COMMON["rdmp-common<br/>outbox, idempotency, security, kafka, web"]:::lib
+    EVENTS["rdmp-events<br/>Topics, Events, EventEnvelope"]:::lib
+  end
+
+  CLIENT --> NG --> GW
+
+  GW --> AUTH
+  GW --> REST
+  GW --> SUP
+  GW --> PROD
+  GW --> DOC
+  GW --> PARSER
+  GW --> MATCH
+  GW --> INV
+  GW --> EDO
+  GW --> NOTIF
+  GW --> AUD
+  GW --> INTG
+  GW --> CHZ
+  GW --> EG
+  GW --> MER
+  GW --> CRY
+  GW --> ETRN
+  GW --> AN
+
+  DOC & PARSER & MATCH & INV & INTG & CHZ & EG & MER & ETRN --> K
+  K --> DOC & PARSER & MATCH & INV & INTG & CHZ & EG & MER & ETRN
+  K --> NOTIF & AUD & AN
+
+  AUTH & REST & SUP & PROD & DOC & PARSER & MATCH & INV & EDO & NOTIF & AUD & INTG & CHZ & EG & MER & CRY & ETRN & AN --> PG
+
+  GW --> REDIS
+  AUTH --> REDIS
+  PROD --> REDIS
+  REST --> REDIS
+  SUP --> REDIS
+
+  AN --> CH
+
+  EDO & PARSER & INTG & CRY & CHZ & EG & MER & ETRN -. "HTTP, AS-IS" .-> MOCK
+
+  COMMON -. "зависимость сборки" .-> EVENTS
+  CORE -. "используют" .-> COMMON
+  COMPLIANCE -. "используют" .-> COMMON
+  CAPABILITIES -. "используют" .-> COMMON
+  DATA -. "используют" .-> COMMON
+
+  PROM -. "scrape /actuator/prometheus<br/>всех 20 сервисов" .-> GW
+  GRAF --> PROM
+
+  subgraph LEGEND["Легенда"]
+    L1["Runtime-сервис"]:::service
+    L2["Shared library / Maven-модуль"]:::lib
+    L3["Kafka"]:::kafka
+    L4["БД / хранилище"]:::storage
+    L5["Mock-провайдер"]:::mock
+    L6["Инфраструктура"]:::infra
+    L7["Ошибка / DLT"]:::error
+    L1 ~~~ L2 ~~~ L3 ~~~ L4 ~~~ L5 ~~~ L6 ~~~ L7
+  end
+
+  style EDGE fill:#f0f9ff,stroke:#bae6fd,color:#0c4a6e
+  style CORE fill:#f8fbff,stroke:#93c5fd,color:#1e3a8a
+  style COMPLIANCE fill:#faf5ff,stroke:#d8b4fe,color:#581c87
+  style CAPABILITIES fill:#f8fafc,stroke:#cbd5e1,color:#111827
+  style DATA fill:#f0fdf4,stroke:#bbf7d0,color:#14532d
+  style INFRA fill:#f9fafb,stroke:#d1d5db,color:#111827
+  style LIBS fill:#ffffff,stroke:#bfdbfe,color:#1e3a8a
+  style LEGEND fill:#ffffff,stroke:#d1d5db,color:#111827
